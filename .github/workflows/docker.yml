@@ -1,0 +1,28 @@
+name: Test Docker API
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t assignment5 .
+      - name: Test both endpoints
+        shell: bash
+        run: |
+          set -eu
+          docker run -d --name api -p 8000:8000 assignment5
+          trap 'docker logs api' EXIT
+          curl --retry 45 --retry-all-errors --retry-delay 2 -fsS http://localhost:8000/openapi.json >/dev/null
+          for endpoint in generate_with_llm generate_with_rl; do
+            curl -fsS -X POST "http://localhost:8000/$endpoint" -H 'Content-Type: application/json' -d '{"start_word":"What is a library?","length":24}' > "$endpoint.json"
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          qa = json.loads(Path("generate_with_llm.json").read_text())["generated_text"]
+          rl = json.loads(Path("generate_with_rl.json").read_text())["generated_text"]
+          assert qa.strip() and rl.startswith("•") and len(rl.strip()) > 1
+          PY
